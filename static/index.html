@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Isochrone Lab — Google vs TomTom + 15-min city score</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    :root {
+      --bg:#0e1116; --panel:#171b22; --panel2:#1e242e; --line:#2a313d;
+      --ink:#e6edf3; --dim:#9aa7b6; --google:#4285f4; --tomtom:#df1b12;
+      --accent:#37e0a0; --shadow:0 8px 30px rgba(0,0,0,.45);
+    }
+    * { box-sizing:border-box; }
+    html,body { margin:0; height:100%; font-family:-apple-system,Segoe UI,Roboto,Inter,sans-serif; background:var(--bg); color:var(--ink); }
+    #app { display:grid; grid-template-columns:340px 1fr; height:100vh; }
+    #panel { background:var(--panel); border-right:1px solid var(--line); overflow-y:auto; padding:18px; }
+    #map { height:100vh; }
+    h1 { font-size:16px; margin:0 0 2px; letter-spacing:.2px; }
+    .sub { color:var(--dim); font-size:12px; margin-bottom:16px; }
+    label { display:block; font-size:11px; text-transform:uppercase; letter-spacing:.6px; color:var(--dim); margin:14px 0 6px; }
+    .seg { display:flex; gap:6px; }
+    .seg button, select, input[type=text] {
+      background:var(--panel2); color:var(--ink); border:1px solid var(--line);
+      border-radius:8px; padding:8px 10px; font-size:13px; cursor:pointer; flex:1;
+    }
+    .seg button.on { border-color:var(--accent); background:#12241d; color:var(--accent); font-weight:600; }
+    input[type=range]{ width:100%; }
+    .rowval{ display:flex; justify-content:space-between; font-size:12px; color:var(--dim); }
+    .go { width:100%; margin-top:18px; background:var(--accent); color:#062018; border:0; border-radius:9px; padding:12px; font-weight:700; font-size:14px; cursor:pointer; }
+    .go:disabled{ opacity:.5; cursor:wait; }
+    .toggle{ display:flex; align-items:center; gap:8px; font-size:12px; color:var(--dim); margin-top:12px; }
+    #out { margin-top:18px; }
+    .card{ background:var(--panel2); border:1px solid var(--line); border-radius:10px; padding:14px; margin-bottom:10px; box-shadow:var(--shadow); }
+    .score{ font-size:40px; font-weight:800; line-height:1; }
+    .score small{ font-size:13px; color:var(--dim); font-weight:500; }
+    .bars{ margin-top:10px; }
+    .bar{ display:grid; grid-template-columns:70px 1fr 28px; align-items:center; gap:8px; font-size:12px; margin:6px 0; }
+    .track{ height:7px; background:#0c0f14; border-radius:4px; overflow:hidden; }
+    .fill{ height:100%; background:var(--accent); }
+    .cmp{ display:flex; gap:10px; }
+    .cmp .card{ flex:1; text-align:center; }
+    .dot{ width:10px; height:10px; border-radius:50%; display:inline-block; margin-right:5px; vertical-align:middle; }
+    .big{ font-size:22px; font-weight:800; }
+    .hint{ font-size:11px; color:var(--dim); margin-top:8px; line-height:1.5; }
+    a{ color:var(--accent); }
+    .err{ color:#ff8a80; font-size:12px; }
+    details#keys{ margin-top:10px; background:var(--panel2); border:1px solid var(--line); border-radius:8px; padding:8px 10px; }
+    details#keys summary{ cursor:pointer; font-size:12px; color:var(--dim); user-select:none; }
+    details#keys input{ margin-top:8px; }
+    code{ background:#0c0f14; padding:1px 4px; border-radius:4px; }
+    /* caption badge baked onto the map (captured in screenshots) */
+    .mapbadge{ background:rgba(14,17,22,.86); -webkit-backdrop-filter:blur(6px); backdrop-filter:blur(6px);
+      border:1px solid var(--line); border-radius:12px; padding:12px 14px; color:var(--ink);
+      font-family:inherit; box-shadow:0 8px 30px rgba(0,0,0,.55); max-width:360px; line-height:1.4; }
+    .mapbadge .bt{ font-size:14px; font-weight:700; }
+    .mapbadge .bl{ font-size:12px; color:var(--dim); margin-bottom:8px; text-transform:capitalize; }
+    .mapbadge .brow{ font-size:13px; display:flex; flex-wrap:wrap; gap:4px 8px; align-items:center; }
+    .mapbadge .kpi{ font-size:16px; font-weight:800; }
+    .mapbadge .g{ color:var(--google); } .mapbadge .t{ color:var(--tomtom); } .mapbadge .a{ color:var(--accent); }
+    .mapbadge .bd{ width:9px; height:9px; border-radius:50%; display:inline-block; vertical-align:middle; }
+    .mapbadge .bd.g{ background:var(--google); } .mapbadge .bd.t{ background:var(--tomtom); }
+    .mapbadge .src{ font-size:11px; color:var(--dim); margin-top:6px; }
+    .mapbadge .bfoot{ font-size:10px; color:var(--dim); margin-top:8px; letter-spacing:.5px; text-transform:uppercase; }
+  </style>
+</head>
+<body>
+<div id="app">
+  <div id="panel">
+    <h1>Isochrone Lab</h1>
+    <div class="sub">Click the map to drop a pin, or search an address.</div>
+
+    <input type="text" id="search" placeholder="Search a place, then press Enter…" style="width:100%" />
+    <div id="searchmsg" class="hint" style="margin-top:4px"></div>
+
+    <details id="keys">
+      <summary>🔑 API keys</summary>
+      <input type="password" id="gkey" placeholder="Google Maps API key" style="width:100%" autocomplete="off" />
+      <input type="password" id="tkey" placeholder="TomTom API key" style="width:100%; margin-top:6px" autocomplete="off" />
+      <div class="hint">Stored only in this browser (localStorage) and sent to your own local backend. Leave blank to use <code>.env</code>.</div>
+    </details>
+
+    <label>Provider</label>
+    <div class="seg" id="provider">
+      <button data-v="google" class="on">Google</button>
+      <button data-v="tomtom">TomTom</button>
+      <button data-v="compare">Compare</button>
+    </div>
+
+    <label>Travel mode</label>
+    <div class="seg" id="mode">
+      <button data-v="walk" class="on">Walk</button>
+      <button data-v="bike">Bike</button>
+      <button data-v="drive">Drive</button>
+    </div>
+
+    <label>Time budget</label>
+    <input type="range" id="minutes" min="5" max="60" step="5" value="15" />
+    <div class="rowval"><span>5 min</span><span id="minlbl">15 min</span><span>60 min</span></div>
+
+    <div class="toggle"><input type="checkbox" id="traffic" /> <span>Traffic-aware (drive only)</span></div>
+    <div class="toggle"><input type="checkbox" id="doscore" checked /> <span>Score as 15-minute city</span></div>
+
+    <label>Amenity data source</label>
+    <div class="seg" id="dsource">
+      <button data-v="google" class="on">Google Places</button>
+      <button data-v="osm">OpenStreetMap</button>
+    </div>
+
+    <button class="go" id="go" disabled>Drop a pin first</button>
+    <div id="out"></div>
+
+    <div class="hint">
+      Google returns a true GeoJSON MultiPolygon; TomTom returns a ≤50-vertex boundary.
+      Compare mode overlays both and reports their <b>IoU</b> (how much area they agree on).
+      Amenity data: Google Places (falls back to OpenStreetMap).
+    </div>
+  </div>
+  <div id="map"></div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const map = L.map('map').setView([52.379, 4.90], 13); // Amsterdam
+L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+  attribution:'© OpenStreetMap © CARTO', maxZoom:19
+}).addTo(map);
+
+let marker = null, layers = [], lastPlace = '';
+const state = { lat:null, lng:null, provider:'google', mode:'walk', minutes:15, dsource:'google' };
+
+// caption badge, rendered as a Leaflet control so it sits inside the map image
+const badge = L.control({position:'bottomleft'});
+badge.onAdd = function(){ this._d = L.DomUtil.create('div','mapbadge'); this._d.style.display='none'; return this._d; };
+badge.setHTML = function(html){ this._d.innerHTML = html || ''; this._d.style.display = html ? 'block' : 'none'; };
+badge.addTo(map);
+function bHead(){
+  const tr = document.getElementById('traffic').checked && state.mode==='drive' ? ' · traffic-aware' : '';
+  return `<div class="bt">📍 ${lastPlace || 'Dropped pin'}</div>`+
+         `<div class="bl">${state.minutes} min ${state.mode}${tr}</div>`;
+}
+function bFoot(){ return `<div class="bfoot">Isochrone Lab · Google vs TomTom</div>`; }
+
+function clearLayers(){ layers.forEach(l=>map.removeLayer(l)); layers=[]; }
+
+// pull the clean {"detail": "..."} message out of an error response
+async function errText(r){ try{ const j=await r.json(); return j.detail || JSON.stringify(j); }catch{ return 'Request failed ('+r.status+')'; } }
+
+function setPin(lat, lng){
+  state.lat=lat; state.lng=lng;
+  if(marker) marker.setLatLng([lat,lng]);
+  else marker = L.marker([lat,lng]).addTo(map);
+  const btn=document.getElementById('go');
+  btn.disabled=false; btn.textContent='Generate isochrone';
+}
+
+map.on('click', e => { lastPlace = e.latlng.lat.toFixed(4)+', '+e.latlng.lng.toFixed(4); setPin(e.latlng.lat, e.latlng.lng); });
+
+// API keys: restore from localStorage, persist on edit, merge into requests
+const gkeyEl=document.getElementById('gkey'), tkeyEl=document.getElementById('tkey');
+gkeyEl.value=localStorage.getItem('gkey')||''; tkeyEl.value=localStorage.getItem('tkey')||'';
+gkeyEl.oninput=()=>localStorage.setItem('gkey',gkeyEl.value.trim());
+tkeyEl.oninput=()=>localStorage.setItem('tkey',tkeyEl.value.trim());
+const withKeys = b => ({...b, google_key:gkeyEl.value.trim()||null, tomtom_key:tkeyEl.value.trim()||null});
+
+// segmented controls
+function wireSeg(id, key){
+  document.querySelectorAll(`#${id} button`).forEach(b=>b.onclick=()=>{
+    document.querySelectorAll(`#${id} button`).forEach(x=>x.classList.remove('on'));
+    b.classList.add('on'); state[key]=b.dataset.v;
+    if(key==='mode'){ // drive caps at 60 already; nothing else needed
+    }
+  });
+}
+wireSeg('provider','provider'); wireSeg('mode','mode'); wireSeg('dsource','dsource');
+
+const minEl=document.getElementById('minutes');
+minEl.oninput=()=>{ state.minutes=+minEl.value; document.getElementById('minlbl').textContent=minEl.value+' min'; };
+
+// geocode via our backend proxy, with visible status feedback
+const searchEl=document.getElementById('search');
+const searchMsg=document.getElementById('searchmsg');
+function smsg(t,err){ searchMsg.textContent=t; searchMsg.className=err?'err':'hint'; }
+searchEl.addEventListener('keydown', async e=>{
+  if(e.key!=='Enter') return;
+  const q=searchEl.value.trim();
+  if(!q){ smsg('Type a place first.'); return; }
+  smsg('Searching…');
+  try{
+    const r=await fetch('/api/geocode',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(withKeys({q}))});
+    if(!r.ok){ smsg(await errText(r), true); return; }
+    const j=await r.json();
+    map.setView([j.lat,j.lng],14); setPin(j.lat,j.lng);
+    lastPlace = j.name.split(',').slice(0,2).join(', ');
+    smsg('📍 '+j.name.split(',').slice(0,3).join(', '));
+  }catch(err){ smsg('Search failed: '+err.message, true); }
+});
+
+const gStyle = {color:'#4285f4', weight:2, fillColor:'#4285f4', fillOpacity:.25};
+const tStyle = {color:'#df1b12', weight:2, fillColor:'#df1b12', fillOpacity:.22};
+
+function badgeSingle(d, s){
+  const prov = state.provider==='google' ? 'Google' : 'TomTom';
+  const cls = state.provider==='google' ? 'g' : 't';
+  let row = `<span class="bd ${cls}"></span> <span class="kpi ${cls}">${d.area_km2} km²</span> <span style="color:var(--dim)">${prov}</span>`;
+  if(s) row += ` &nbsp;·&nbsp; <span class="kpi a">${s.score}/100</span> <span style="color:var(--dim)">15-min city</span>`;
+  const src = s ? `<div class="src">Amenities: ${s.source}</div>` : '';
+  return bHead()+`<div class="brow">${row}</div>`+src+bFoot();
+}
+function badgeCompare(d){
+  if(!d.tomtom){
+    return bHead()+`<div class="brow"><span class="bd g"></span> <span class="kpi g">${d.google.area_km2} km²</span> `+
+      `<span style="color:var(--dim)">Google</span> &nbsp;·&nbsp; <span class="t">TomTom: no walk/bike</span></div>`+bFoot();
+  }
+  const a=d.agreement;
+  return bHead()+
+    `<div class="brow"><span class="bd g"></span> <span class="kpi g">${d.google.area_km2}</span> <span style="color:var(--dim)">km² Google</span>`+
+    ` &nbsp; <span class="bd t"></span> <span class="kpi t">${d.tomtom.area_km2}</span> <span style="color:var(--dim)">km² TomTom</span></div>`+
+    `<div class="brow" style="margin-top:6px"><span class="kpi a">${a.iou_pct}%</span> <span style="color:var(--dim)">area agreement (IoU)</span></div>`+
+    bFoot();
+}
+
+async function run(){
+  const btn=document.getElementById('go'); btn.disabled=true; const label=btn.textContent; btn.textContent='Working…';
+  const out=document.getElementById('out'); out.innerHTML='';
+  clearLayers(); badge.setHTML('');
+  const base={ lat:state.lat, lng:state.lng, minutes:state.minutes, mode:state.mode,
+               traffic_aware:document.getElementById('traffic').checked };
+  try{
+    if(state.provider==='compare'){
+      const r=await fetch('/api/compare',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(withKeys(base))});
+      if(!r.ok) throw new Error(await errText(r));
+      const d=await r.json(); await renderCompare(d);
+    } else {
+      const r=await fetch('/api/isochrone',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(withKeys({...base,provider:state.provider}))});
+      if(!r.ok) throw new Error(await errText(r));
+      const d=await r.json();
+      const style=state.provider==='google'?gStyle:tStyle;
+      const l=L.geoJSON(d.geojson,{style}).addTo(map); layers.push(l); map.fitBounds(l.getBounds(),{padding:[30,30]});
+      let html=`<div class="card"><div class="big">${d.area_km2} km²</div><div class="sub">${state.provider} · ${state.minutes} min ${state.mode}</div></div>`;
+      out.innerHTML=html;
+      badge.setHTML(badgeSingle(d, null));
+      if(document.getElementById('doscore').checked){ const s=await addScore(d.geojson); if(s) badge.setHTML(badgeSingle(d, s)); }
+    }
+  }catch(err){ out.innerHTML=`<div class="card err">${(''+err.message).slice(0,300)}</div>`; }
+  btn.disabled=false; btn.textContent=label;
+}
+
+async function addScore(geojson){
+  const out=document.getElementById('out');
+  const wait=document.createElement('div'); wait.className='card'; wait.textContent='Scoring amenities (OSM)…'; out.appendChild(wait);
+  const r=await fetch('/api/score',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(withKeys({geojson, source:state.dsource}))});
+  wait.remove();
+  if(!r.ok){ out.insertAdjacentHTML('beforeend',`<div class="card err">Score failed: ${await errText(r)}</div>`); return; }
+  const s=await r.json();
+  const targets={groceries:3,schools:2,healthcare:3,transit:2,dining:8,parks:3};
+  const bars=Object.entries(s.counts).map(([k,v])=>{
+    const pct=Math.min(100, 100*v/targets[k]);
+    return `<div class="bar"><span>${k}</span><div class="track"><div class="fill" style="width:${pct}%"></div></div><span>${v}</span></div>`;
+  }).join('');
+  out.insertAdjacentHTML('beforeend',
+    `<div class="card"><div class="score">${s.score}<small>/100 · 15-min city</small></div><div class="bars">${bars}</div>`+
+    `<div class="hint" style="margin-top:8px">Source: ${s.source||'—'}</div></div>`);
+  return s;
+}
+
+async function renderCompare(d){
+  const out=document.getElementById('out');
+  const lg=L.geoJSON(d.google.geojson,{style:gStyle}).addTo(map);
+  layers.push(lg);
+
+  // Walk/bike: TomTom has no such mode — show Google alone with the note.
+  if(!d.tomtom){
+    map.fitBounds(lg.getBounds(),{padding:[30,30]});
+    out.innerHTML=`<div class="card"><div class="dot" style="background:var(--google)"></div>Google
+      <div class="big">${d.google.area_km2}</div><div class="sub">km²</div></div>
+      <div class="card"><div style="color:var(--tomtom);font-weight:600">TomTom: not supported</div>
+      <div class="hint">${d.note}</div></div>`;
+    badge.setHTML(badgeCompare(d));
+    if(document.getElementById('doscore').checked) await addScore(d.google.geojson);
+    return;
+  }
+
+  const lt=L.geoJSON(d.tomtom.geojson,{style:tStyle}).addTo(map);
+  layers.push(lt);
+  const grp=L.featureGroup([lg,lt]); map.fitBounds(grp.getBounds(),{padding:[30,30]});
+  const a=d.agreement;
+  out.innerHTML=`
+    <div class="cmp">
+      <div class="card"><div class="dot" style="background:var(--google)"></div>Google<div class="big">${d.google.area_km2}</div><div class="sub">km²</div></div>
+      <div class="card"><div class="dot" style="background:var(--tomtom)"></div>TomTom<div class="big">${d.tomtom.area_km2}</div><div class="sub">km²</div></div>
+    </div>
+    <div class="card">
+      <div class="big" style="color:var(--accent)">${a.iou_pct}%</div>
+      <div class="sub">area agreement (intersection ÷ union)</div>
+      <div class="hint">They agree on <b>${a.intersection_km2} km²</b>. The providers diverge by design:
+      Google models bridges/holes with a MultiPolygon; TomTom smooths to ≤50 vertices.</div>
+    </div>`;
+  badge.setHTML(badgeCompare(d));
+}
+
+document.getElementById('go').onclick=run;
+</script>
+</body>
+</html>

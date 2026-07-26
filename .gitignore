@@ -1,0 +1,10 @@
+# secrets — never commit API keys
+.env
+
+# python
+.venv/
+__pycache__/
+*.pyc
+
+# runtime
+server.log
